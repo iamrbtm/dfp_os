@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -40,7 +41,7 @@ from app.blueprints.promotion import bp as promotion_bp
 from app.blueprints.report_studio import bp as report_studio_bp
 from app.blueprints.table_layouts import bp as table_layouts_bp
 from app.blueprints.trend_scout import bp as trend_scout_bp
-from app.cli import market_catalog_group, migrate_group, seed_group, trend_scout_group
+from app.cli import market_catalog_group, migrate_group, seed_group
 from app.extensions import api, csrf, db, login_manager, migrate
 from app.models import User
 
@@ -127,6 +128,8 @@ def _replay_audit_outbox(app: Flask) -> None:
         replayed = audit_outbox.replay_deadman()
         if replayed:
             app.logger.info("audit deadman replayed %d events onto Redis", replayed)
+        if any("celery" in arg for arg in sys.argv):
+            return
         # Fire a one-shot async flush via the worker process. If we are the
         # web process this is a no-op (the task runs in the worker).
         try:
@@ -336,7 +339,6 @@ def register_security_headers(app: Flask) -> None:
 def register_cli(app: Flask) -> None:
     app.cli.add_command(seed_group)
     app.cli.add_command(migrate_group)
-    app.cli.add_command(trend_scout_group)
     app.cli.add_command(market_catalog_group)
 
 

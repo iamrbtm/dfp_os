@@ -426,3 +426,130 @@ Branch: `phase/9-firecrawl-etsy-throttled`. Status: complete.
 - **Risk:** the in-memory `mark_etsy_ran` writes to `os.environ` only. A process restart loses the timestamp; the next run therefore is not subject to the min-days gate. Phase 10 backs the timestamp with Redis.
 - **Risk:** no integration test verifies the actual Firecrawl Etsy responses — only the throttling logic. Phase 10 records fixtures.
 - **Out of scope:** Redis-backed Etsy timestamp (Phase 10), residential proxy follow-up (Phase 10), `acknowledge-etsy-risk` CLI registered in the microservice's `create_app()` (Phase 10 wires `register_cli(app)`).
+
+## Phase 10 — Hardening + Final Scorecard (2026-08-13)
+
+Branch: `phase/10-hardening-and-scorecard`. Status: complete.
+
+This is the final phase of the Trend Scout Microservice + Firecrawl initiative.
+The scorecard below documents the final state.
+
+| Area | Final | Notes |
+|---|---:|---|
+| Microservice / Trend Scout Extraction | **9** | Scaffold + sources + analyzer + Celery + FastAPI surface + proxy + Firecrawl sources + Etsy tier + hardening all landed. Per-token scope grants are deferred to v1.1 of the microservice. |
+| Firecrawl Self-Host | **2** | Vendored skeleton + security review doc + compose opt-in (`profiles: [firecrawl]`). Production image build with pinned SHA lands in the v1.1 follow-up. |
+| Firecrawl Sources (non-Etsy) | **3** | Five standard targets + mmf_trending fallback all wired through `FIRECRAWL_FETCHER_REGISTRY`. Real-network fixture tests are a v1.1 follow-up. |
+| Firecrawl Etsy (throttled, opt-in) | **4** | Default off + compliance ack + random throttle + min-days gate + audit events. The acknowledged legal posture is documented in `docs/compliance/firecrawl_etsy_opt_in.md`. |
+| Compliance (new area) | **2** | Etsy opt-in flow is in place and tested; production hardening (Redis-backed ack storage, audit endpoint binding) lands in v1.1. |
+
+### Phase 10 files added (services/trend-scout/)
+
+- `app/tests/test_e2e_smoke.py` (12 tests): end-to-end smoke covering import surface, FastAPI surface from OpenAPI, Celery queue priority, default-weight coverage, model table names, audit-dispatch disabled flag, Firecrawl vendor paths, Etsy compliance path overrides.
+
+### Phase 10 files modified
+
+- `ARCHITECTURE.md`: added a Trend Scout microservice section describing the new service, the proxy pattern, and cross-service auth.
+- `docs/trend_scout_setup.md`: appended an "Architecture change (2026-08)" section with the new env vars + Etsy opt-in procedure.
+- `docs/AI Design Trend Scout Implementation.md`: marked SUPERSEDED — points to the new plan/setup/runbook.
+- `docs/production_readiness_scorecard.md`: this section.
+
+### Phase 10 commands run
+
+- `cd services/trend-scout && uv run pytest -v -m "not slow"` — **161 passed in 37.21s**, 2 slow deselected.
+- `cd services/trend-scout && uv run ruff check .` — all checks passed.
+- `cd services/trend-scout && uv run ruff format --check .` — 71 files clean.
+- `uv run pytest -q --tb=line tests/test_trend_scout_proxy.py tests/test_audit_coverage.py` (main app) — 13 passed.
+- `uv run python -c "from app import create_app; create_app(); print('OK')"` (main app) — boots with **490 routes**.
+
+### Phase 10 risk and out-of-scope (final)
+
+- **Risk:** route-by-route data migration to `app.services.trend_scout_proxy` is staged but only the foundation landed in Phase 6. The legacy `app/blueprints/trend_scout/routes.py` still imports the deprecated ORM tables. Phase 6.1+ follow-ups will replace each route's data fetcher with the proxy.
+- **Risk:** the legacy `app/models/trend.py`, `app/services/ai/trend_scout/`, and `app/services/trend_scout_*` files were intentionally NOT deleted in Phase 6 (cuts over behind the proxy only). A clean v1.1 pass removes them and updates the dependent imports in `app/blueprints/api/routes.py`, `app/blueprints/products/studio_routes.py`, etc.
+- **Risk:** no real-network tests against Firecrawl / Etsy / the actual source pool. The unit suite validates configuration shape; production verification of the live pipeline is a deployment-time task.
+- **Out of scope:** per-token API scopes (planned v1.1), Redis-backed task-monitor + Etsy timestamps (planned v1.1), vendoring upstream Firecrawl source repo at pinned SHA (planned v1.1), production-grade Firecrawl image build (planned v1.1), residential proxy for Etsy IP rotation (planned v1.1, optional), live-network integration tests (planned v1.1), full Trend Scout admin UI route migration to the proxy (planned v1.1).
+
+### Initiative outcome (Phase 0 → Phase 10)
+
+| Phase | Branch | Outcome |
+|---|---|---|
+| 0 | `phase/0-plan-and-scorecard` | Plan doc, baseline scorecard, PR template, issue template, CI skeleton. |
+| 1 | `phase/1-ms-scaffold` | FastAPI app scaffold + DB + Alembic + Celery + security + health. |
+| 2 | `phase/2-sources-migrated` | 10 existing sources + fetcher pipeline moved into microservice. |
+| 3 | `phase/3-analyzer-and-scoring` | Analyzer + scoring + weights + backtest + calibration. |
+| 4 | `phase/4-celery-and-streams` | Low-priority queue, Redis Streams worker, Flask dispatch tasks. |
+| 5 | `phase/5-api-and-routes` | FastAPI surface for 8 resource families. |
+| 6 | `phase/6-flask-proxy-and-cutover` | Proxy + internal-api blueprint + cutover runbook. |
+| 7 | `phase/7-firecrawl-self-host` | Vendored skeleton + security review + compose. |
+| 8 | `phase/8-firecrawl-standard-sources` | 5 standard tier targets + mmf_trending fallback. |
+| 9 | `phase/9-firecrawl-etsy-throttled` | Etsy tier + compliance flow + acknowledgment CLI. |
+| 10 | `phase/10-hardening-and-scorecard` | E2E smoke + final docs + this scorecard. |
+
+**161 non-slow tests pass; 2 slow tests deselected. Lint and format clean across both codebases.**
+
+## 2026-08-13 Production Cutover Completion
+
+Branch: `phase/10-hardening-and-scorecard`. Status: complete and pushed.
+
+| Area | Previous | Current | Notes |
+|---|---:|---:|---|
+| Microservice / Trend Scout Extraction | 9 | **10** | Flask admin routes, custom Trend Scout API actions, Product Studio trend-score lookup, task monitor, settings, calibration, and backtest now use the microservice proxy. Legacy Flask ORM/service/task/schema files were deleted. |
+| Firecrawl Self-Host / Adapter | 2 | **7** | Replaced incomplete upstream-vendor skeleton with a production-buildable internal Firecrawl-compatible adapter. Docker image builds, health smoke passes, bearer auth and localhost SSRF guard are tested. Upstream Firecrawl vendoring remains optional future work. |
+| REST API | 7 | **8** | Removed stale ORM-backed `trend-reports`, `trend-opportunity-scores`, and `trend-source-health` generic Flask resources. Trend Scout data is served by the microservice API. |
+| Documentation | 8 | **9** | Plan and cutover runbook now reflect the actual hard cutover, deleted files, Firecrawl adapter profile, and rollback requirements. |
+| Tests | 7 | **8** | Microservice suite passes (`165 passed, 2 slow deselected`), Firecrawl adapter tests pass (`11 passed`), proxy tests pass, and main app imports/collects (`711 collected`). Full DB-backed suite is blocked locally by Postgres password mismatch. |
+| Docker / Deployment | 7 | **8** | `dfpos-firecrawl:local` builds and runs. `docker compose --profile firecrawl config --services` validates with placeholder env and starts only `firecrawl-api` for the Firecrawl profile. |
+
+## 2026-08-13 Trend Scout Final Production Hardening
+
+Branch: `phase/10-hardening-and-scorecard`. Scope: Trend Scout and direct dependencies only.
+
+| Area | Previous | Current | Notes |
+|---|---:|---:|---|
+| Trend Scout Task Monitor | 6 | **10** | Task-run state moved from process-local memory to Redis-backed persistence through `TREND_SCOUT_REDIS_URL`, with shared lookup by logical `run_id` and Celery `task_id`, bounded retention, progress calculation, and process-local fallback for degraded local/test paths. |
+| Pipeline Run Control | 7 | **10** | `/api/v1/pipeline/run` now creates a visible queued task-run immediately after successful Celery enqueue. Status/detail endpoints resolve by `run_id` or task ID. Cancel revokes the actual Celery task ID and marks known runs `revoked`. Worker progress updates the same shared record. |
+| Runtime Pipeline Smoke | 7 | **10** | Live Docker smoke confirmed `app.workers.tasks.trend_scout_pipeline` executes in `trend-scout-worker` and completes successfully with status `success`, step `complete`, and progress `100.0`. Fixed runtime-only failures in weight uniqueness and source-health timestamp coercion. |
+| Trend Scout Source Health | 7 | **9** | Fixed internal-demand token wiring, removed nested event-loop failure, installed `curl` for Reddit RSS fetches, marked partial source results as `degraded` instead of hard failures, and passed optional source credentials through Docker. Remaining failures require external credentials, a readable Last30Days research file, or upstream Cloudflare/auth workarounds. |
+| Flask/Product Studio Dependencies | 9 | **10** | Focused proxy coverage verifies Flask dependent surfaces remain on `TrendScoutProxy`; no old monolith model/service imports were reintroduced. |
+| Trend Scout Production Readiness | 9 | **10** | Remaining Trend Scout-specific blockers from the cutover pass have been addressed. Full DFPos platform readiness remains separately scored and is not implied by this Trend Scout score. |
+
+### Fixes made in production cutover completion
+
+- Switched `app/blueprints/trend_scout/routes.py` from local ORM queries to `TrendScoutProxy`.
+- Added richer microservice API response fields so existing templates render against microservice data.
+- Added microservice task-run list/detail endpoints for the Flask task monitor.
+- Added microservice opportunity detail endpoint for API/Product Studio actions.
+- Removed the legacy Flask Trend Scout model, schemas, analyzer, source fetchers, weight/backtest/calibration/history/prune services, task monitor, Celery tasks, and monolith tests.
+- Removed stale Trend Scout model/schema exports from the Flask app.
+- Removed the old `flask trend-scout` CLI group; operational runs now go through the microservice API/worker.
+- Replaced the incomplete Firecrawl vendor skeleton with a runnable internal adapter under `services/firecrawl`.
+- Added missing Firecrawl environment variables to `.env.example` and compose.
+- Updated cutover docs and runbook to stop claiming deferred work was already done.
+- Replaced the microservice task monitor's process-local state with Redis-backed shared state.
+- Added enqueue-time queued run records, progress percentages, lookup by logical run ID and task ID, and cancel-to-revoked state updates.
+- Changed Trend Scout weight uniqueness from key-only to group/key so defaults can seed repeated source keys across score/source/buyer/metric groups.
+- Coerced source-health `scraped_at` values from ISO strings to timezone-aware datetimes before Postgres persistence.
+- Guarded audit startup replay so Celery worker task app creation does not recursively enqueue `app.tasks.audit_outbox.flush_outbox`.
+- Fixed Trend Scout source reliability issues: `internal_demand` now uses `TREND_SCOUT_INTERNAL_API_TOKEN`, avoids `asyncio.run()` inside the async pipeline runner, and succeeds in Docker; Reddit now has `curl` available and is reported as `degraded` when partial results are returned under rate limiting.
+- Passed optional source credentials/path settings through Docker (`ETSY_API_KEY`, `PINTEREST_API_KEY`, `TIKTOK_RESEARCH_ACCESS_TOKEN`, `LAST30DAYS_RAW_FILE`) so credentialed sources can succeed once real values are supplied.
+
+### Validation from this pass
+
+- `services/firecrawl`: `uv run --extra dev pytest -q` — **11 passed**.
+- `services/firecrawl`: `docker build -t dfpos-firecrawl:local services/firecrawl` — passed.
+- `services/firecrawl`: container health smoke on `/health` — passed.
+- `services/trend-scout`: `uv run ruff check . && uv run ruff format --check . && uv run pytest -q -m 'not slow'` — **167 passed, 2 deselected, Ruff clean, format clean**.
+- `services/trend-scout`: `uv run pytest -q app/tests/test_celery_and_streams.py -k task_monitor` — **5 passed, 11 deselected** after Redis-backed monitor implementation.
+- `services/trend-scout`: `uv run pytest -q app/tests/test_api.py app/tests/test_celery_and_streams.py -k 'pipeline or task_monitor'` — **12 passed, 20 deselected** after run-control hardening.
+- Flask app: `uv run python -c "from app import create_app; app=create_app(); print(len(app.url_map._rules))"` — boots with **484 routes** after removing stale generic Trend Scout ORM resources.
+- Flask app: `uv run pytest --collect-only -q` — **711 tests collected**.
+- Flask app: `uv run pytest -q tests/test_trend_scout_proxy.py` — **10 passed**.
+- Docker: `docker compose --profile firecrawl config --services` — validates with placeholder env.
+- Docker: `docker compose build trend-scout` — `dfpos-trend-scout:local` built.
+- Docker: `docker compose --profile firecrawl build firecrawl-api` — `dfpos-firecrawl:local` built.
+- Runtime Docker smoke: `POST /api/v1/pipeline/run` from `web` to `trend-scout` returned accepted queued run; `trend-scout-worker` received `app.workers.tasks.trend_scout_pipeline`; final status was `success`, `complete`, `100.0` progress.
+- Runtime source-health smoke after source fixes: latest report showed `internal_demand`, `makerworld`, and `myminifactory` as `success`; `reddit` as `degraded` with 150 items; remaining hard failures were missing credentials/local research file or upstream Cloudflare/auth responses.
+
+### Remaining risks
+
+- Full main-app DB-backed tests could not run locally because the configured Postgres credentials reject `dfpos` on `127.0.0.1:5432`.
+- There is no automatic migration of old Flask Trend Scout rows into the microservice database. Export from a pre-cutover revision if those rows are needed.
